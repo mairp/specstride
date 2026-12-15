@@ -91,6 +91,70 @@ specstride_json_escape() {
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
+#  Run lock owner record (.specstride/lock)
+#
+#  The orchestrator flocks .specstride/lock for the whole run and writes ONE
+#  JSON line into it:
+#    {"pid":N,"starttime":T,"run_id":"…","host":"…","started":"<ISO-8601>"}
+#  starttime is /proc/<pid>/stat field 22 (clock ticks since boot), so a reader
+#  can tell the owner from an unrelated process that reused the pid. The file is
+#  removed on exit (EXIT trap; bash also runs it on an untrapped INT/TERM) after
+#  run_end/run_stop is written, so a lock file left behind means the run died
+#  without its trap (SIGKILL, OOM, power loss). Files written before this format
+#  hold "<run_id> <date>" (legacy) and say nothing about liveness.
+# ─────────────────────────────────────────────────────────────────────────────
+# Field 22 of /proc/<pid>/stat; empty + status 1 when unknown. comm (field 2) may
+# hold spaces and parentheses, so split after the LAST ") ".
+specstride_proc_starttime() {
+  local stat rest fields
+  stat="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+  [[ -n "$stat" ]] || return 1
+  rest="${stat##*) }"
+  read -r -a fields <<<"$rest"   # fields[0] is field 3
+  [[ -n "${fields[19]:-}" ]] || return 1
+  printf '%s\n' "${fields[19]}"
+}
+
+# The owner record for run id $1, held by pid $2 (default: this shell, $$).
+specstride_lock_owner_json() {
+  local run_id="$1" pid="${2:-$$}" st host
+  st="$(specstride_proc_starttime "$pid" 2>/dev/null)" || st=""
+  host="${HOSTNAME:-$(hostname 2>/dev/null || echo unknown)}"
+  printf '{"pid":%s,"starttime":%s,"run_id":"%s","host":"%s","started":"%s"}\n' \
+    "$pid" "${st:-null}" "$(specstride_json_escape "$run_id")" \
+    "$(specstride_json_escape "$host")" "$(date -Is 2>/dev/null || date)"
+}
+
+# Classify a lock file: prints one of
+#   absent  — no file
+#   live    — JSON record whose pid is alive with the recorded starttime
+#   dead    — JSON record whose pid is gone or was reused (starttime differs)
+#   foreign — JSON record written on another host (liveness unknowable here)
+#   legacy  — pre-JSON "<run_id> <date>" content (or unreadable JSON)
+specstride_lock_state() {
+  local f="$1"
+  [[ -f "$f" ]] || { echo absent; return 0; }
+  python3 - "$f" <<'PY'
+import json, os, socket, sys
+try:
+    o = json.loads(open(sys.argv[1]).read().strip() or "x")
+    pid = int(o["pid"])
+except Exception:
+    print("legacy"); sys.exit(0)
+host = o.get("host")
+if host and host not in (socket.gethostname(), os.environ.get("HOSTNAME")):
+    print("foreign"); sys.exit(0)
+try:
+    raw = open(f"/proc/{pid}/stat").read()
+except OSError:
+    print("dead"); sys.exit(0)
+fields = raw.rsplit(") ", 1)[-1].split()
+st = o.get("starttime")
+print("live" if st is None or (len(fields) > 19 and fields[19] == str(st)) else "dead")
+PY
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
 #  Event stream — ONE structured event, two sinks (presenter + optional Loki).
 #
 #  Requires the caller to have set:  SPECSTRIDE_EVENTS (path to events.jsonl),
