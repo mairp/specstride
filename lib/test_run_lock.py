@@ -17,6 +17,7 @@ import signal
 import socket
 import stat
 import subprocess
+import sys
 import time
 
 import pytest
@@ -24,6 +25,8 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LIB = os.path.join(ROOT, "specstride-lib.sh")
+sys.path.insert(0, HERE)
+import specstride_env  # noqa: E402
 ORCHESTRATOR = os.path.join(ROOT, "orchestrator.sh")
 
 SPEC = """# Run lock regression
@@ -55,8 +58,9 @@ fi
 
 
 def clean_env():
-    return {k: v for k, v in os.environ.items()
-            if not k.startswith(("SPECSTRIDE_", "WIGGUM_"))}
+    # specstride_env holds both prefixes (the legacy one stays out of this file).
+    prefixes = (specstride_env.ENV_PREFIX, specstride_env.LEGACY_ENV_PREFIX)
+    return {k: v for k, v in os.environ.items() if not k.startswith(prefixes)}
 
 
 def bash(script, **kw):
