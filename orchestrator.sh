@@ -517,26 +517,62 @@ LOCK="$STATE_DIR/lock"
 LOCK_FD=""
 # EXIT hooks: every piece of end-of-run work registers here, so installing one
 # never replaces another (a bare `trap … EXIT` overwrites the previous one).
+# The run lock is released LAST, after every hook (run_end/run_stop are already
+# in events.jsonl by then), so a reader never sees "no lock" before the end event.
+# bash runs this EXIT trap on an untrapped INT/TERM too; only SIGKILL/OOM/power
+# loss leave the lock file behind (readers classify it with specstride_lock_state).
 EXIT_HOOKS=()
-run_exit_hooks() { local h; for h in "${EXIT_HOOKS[@]}"; do "$h" || true; done; }
+run_exit_hooks() { local h; for h in "${EXIT_HOOKS[@]}"; do "$h" || true; done; release_run_lock || true; }
 add_exit_hook() { EXIT_HOOKS+=( "$1" ); trap run_exit_hooks EXIT; }
-release_lock_dir() { rmdir "$LOCK.d" 2>/dev/null || true; }
+release_lock_dir() { rm -f "$LOCK.d/owner" 2>/dev/null; rmdir "$LOCK.d" 2>/dev/null || true; }
+# "<dev>:<inode>" of a path, or of an fd this shell holds.
+lock_inode() { stat -L -c %d:%i "$1" 2>/dev/null; }
+LOCK_HELD=""
+release_run_lock() {
+  case "$LOCK_HELD" in
+    flock)
+      # Remove the path only while it is still OUR inode (we hold the flock, so
+      # nobody else can have replaced it); the fd closes when the shell exits.
+      if [[ -n "$LOCK_FD" && "$(lock_inode "/proc/$$/fd/$LOCK_FD")" == "$(lock_inode "$LOCK")" ]]; then
+        rm -f "$LOCK"
+      fi ;;
+    mkdir) release_lock_dir ;;
+  esac
+  LOCK_HELD=""
+}
 
 acquire_lock() {
   if command -v flock >/dev/null 2>&1; then
-    exec {LOCK_FD}>"$LOCK"
-    if ! flock -n "$LOCK_FD"; then
-      echo "orchestrator.sh: another run holds the lock on $WORKDIR ($LOCK). Exiting." >&2
-      exit "$E_LOCK"
-    fi
-    echo "$SPECSTRIDE_RUN_ID $(date -Is)" >&"$LOCK_FD"
+    local tries=0
+    while :; do
+      # Read-write open, NO truncation: a launch that loses the race must not wipe
+      # the live owner's record (`>` truncates before flock is even tried).
+      exec {LOCK_FD}<>"$LOCK"
+      if ! flock -n "$LOCK_FD"; then
+        echo "orchestrator.sh: another run holds the lock on $WORKDIR ($LOCK). Exiting." >&2
+        exit "$E_LOCK"
+      fi
+      # The previous owner unlinks the file on exit; if we opened it just before
+      # that, we now hold a lock on an orphaned inode. Re-open the path.
+      [[ "$(lock_inode "/proc/$$/fd/$LOCK_FD")" == "$(lock_inode "$LOCK")" ]] && break
+      eval "exec ${LOCK_FD}>&-"
+      tries=$((tries + 1))
+      if (( tries >= 5 )); then
+        echo "orchestrator.sh: could not settle the lock on $WORKDIR ($LOCK). Exiting." >&2
+        exit "$E_LOCK"
+      fi
+    done
+    LOCK_HELD=flock
+    trap run_exit_hooks EXIT
+    specstride_lock_owner_json "$SPECSTRIDE_RUN_ID" > "$LOCK"
   else
     if ! mkdir "$LOCK.d" 2>/dev/null; then
       echo "orchestrator.sh: another run holds the lock on $WORKDIR ($LOCK.d). Exiting." >&2
       exit "$E_LOCK"
     fi
-    add_exit_hook release_lock_dir
-    echo "$SPECSTRIDE_RUN_ID $(date -Is)" > "$LOCK.d/owner"
+    LOCK_HELD=mkdir
+    trap run_exit_hooks EXIT
+    specstride_lock_owner_json "$SPECSTRIDE_RUN_ID" > "$LOCK.d/owner"
   fi
 }
 acquire_lock

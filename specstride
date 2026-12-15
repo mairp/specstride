@@ -354,7 +354,11 @@ case "$SUB" in
     # run-state headline: RUNNING / STOPPED / HALTED / DONE
     STATUS_EV="$(feature_events)"
     if lock_held; then
-      owner="$(head -c 200 "$STATE_DIR/lock" 2>/dev/null | head -1)"
+      owner="$(head -c 400 "$STATE_DIR/lock" 2>/dev/null | head -1)"
+      # JSON owner record (orchestrator since 2026-12): show "<run_id>, pid N since <started>".
+      if [[ "$owner" == "{"* ]]; then
+        owner="$(python3 -c 'import json,sys; o=json.loads(sys.argv[1]); print("%s, pid %s since %s" % (o.get("run_id"), o.get("pid"), o.get("started")))' "$owner" 2>/dev/null || printf '%s' "$owner")"
+      fi
       echo "  state: RUNNING${owner:+ ($owner)}"
     elif [[ -n "$STATUS_EV" && -f "$STATUS_EV" ]]; then
       python3 - "$STATUS_EV" <<'PYEOF'
