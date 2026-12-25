@@ -1,5 +1,7 @@
 # Specstride
 
+> **Superseded by [specstride-core](https://github.com/mairp/specstride-core).** This is the earlier Python Specstride. It built the TypeScript engine and still receives fixes, but new work, the Claude Code, dsh and Hermes hosts, and the install all go through specstride-core: see [specstride.ai](https://specstride.ai).
+
 [![CI](https://img.shields.io/github/actions/workflow/status/mairp/specstride/ci.yml?branch=main&style=for-the-badge&label=CI&logo=githubactions&logoColor=white)](https://github.com/mairp/specstride/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache_2.0-blue?style=for-the-badge)](LICENSE)
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white)
