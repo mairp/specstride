@@ -17,7 +17,9 @@ concurrency:
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    # Pinned 2026-12-29: ubuntu-latest moved to the 26.04 image (bash 5.3) and the
+    # suite's last-run.conf round-trip regressed there; 24.04 is the last green one.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -29,7 +31,7 @@ jobs:
           shellcheck -S error "${scripts[@]}"
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
