@@ -57,8 +57,11 @@
 #
 # All other subcommands are read-only. -w points at the project workdir (default:
 # $PWD); -s at its spec file (default: <workdir>/SPECS.md). --feature SLUG selects a
-# feature namespace under .specstride/features/ (default: the last run's feature). See
-# orchestrator.sh --help for launch flags.
+# feature namespace under .specstride/features/ (default: the last run's feature). On the
+# launch paths (run, start, a bare flag, resume) `--set KEY=VALUE` (repeatable) sets an
+# engine knob — the same names orchestrator.sh reads as SPECSTRIDE_* variables, e.g.
+# --set PROPOSER_TIMEOUT=3600; an unknown key is refused by name. Other subcommands
+# refuse it. See orchestrator.sh --help for launch flags.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -188,9 +191,11 @@ for p in d["phases"]:
 
 case "$SUB" in
   --reverse|reverse)  shift; reverse_main "$@"; exit $? ;;
-  run|start)          shift; exec bash "$SCRIPT_DIR/orchestrator.sh" "$@" ;;
+  run|start)          shift; specstride_absorb_set_flags "$@" || exit 3
+                      exec bash "$SCRIPT_DIR/orchestrator.sh" "${SPECSTRIDE_SET_PASSTHRU[@]}" ;;
   -h|--help|help|"")  ;;                                   # → inspection usage
-  -*)                 exec bash "$SCRIPT_DIR/orchestrator.sh" "$@" ;;  # bare flag → launch
+  -*)                 specstride_absorb_set_flags "$@" || exit 3   # bare flag → launch
+                      exec bash "$SCRIPT_DIR/orchestrator.sh" "${SPECSTRIDE_SET_PASSTHRU[@]}" ;;
 esac
 
 # parse: subcommand, optional -w DIR / -s SPEC, flags, and pass-through extras
@@ -663,7 +668,8 @@ for o in keep[-5:]:
     [[ -n "${GIT_COMMITS:-}" ]] && export SPECSTRIDE_GIT_COMMITS="$GIT_COMMITS"
     # anything extra passed to `specstride resume` overrides the saved config
     # (orchestrator parses flags last-wins).
-    args+=( "${EXTRA[@]}" )
+    # `--set KEY=VALUE` pairs name engine knobs; everything else is forwarded as is.
+    specstride_absorb_set_flags "${EXTRA[@]}" && args+=( "${SPECSTRIDE_SET_PASSTHRU[@]}" ) || exit 3
     echo "resuming: $ORCHESTRATOR ${args[*]}"
     exec bash "$ORCHESTRATOR" "${args[@]}"
     ;;

@@ -77,6 +77,48 @@ specstride_env_compat() {
 specstride_env_compat
 
 # ─────────────────────────────────────────────────────────────────────────────
+#  --set KEY=VALUE on the launch paths (run, start, bare-flag launch, resume)
+# The CLI documents `--set KEY=VALUE` (repeatable). orchestrator.sh reads every knob
+# from a SPECSTRIDE_* environment variable and refuses an argument it does not know,
+# so a `--set` pair forwarded to it failed the launch with "unknown arg: --set" (exit
+# 3) — what happened to `specstride run … --set PROPOSER_TIMEOUT=3600` on 2026-12-29.
+# Map each pair to its SPECSTRIDE_* variable here, export it, and forward the rest.
+# KEY may be the orchestrator's own name (PROPOSER_TIMEOUT, SPECSTRIDE_PROPOSER_TIMEOUT)
+# or lower-case/dotted (proposer_timeout, critic.timeout). It must name a knob
+# orchestrator.sh reads, so a typo is refused here, by name, rather than doing nothing.
+# Sets SPECSTRIDE_SET_PASSTHRU = the arguments that are not --set pairs.
+# Returns 1 (after printing the reason) on a malformed or unknown pair.
+_SPECSTRIDE_ROOT="${_SPECSTRIDE_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+specstride_engine_knobs() {
+  if [[ -z "${_SPECSTRIDE_ENGINE_KNOBS:-}" ]]; then
+    _SPECSTRIDE_ENGINE_KNOBS="$(grep -oE 'SPECSTRIDE_[A-Z_]+' "$_SPECSTRIDE_ROOT/orchestrator.sh" 2>/dev/null | sort -u | tr '\n' ' ')"
+  fi
+  printf '%s\n' "$_SPECSTRIDE_ENGINE_KNOBS"
+}
+specstride_absorb_set_flags() {
+  SPECSTRIDE_SET_PASSTHRU=()
+  local kv key val knobs
+  knobs="$(specstride_engine_knobs)"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --set)   [[ $# -ge 2 ]] || { echo "specstride: --set needs KEY=VALUE" >&2; return 1; }
+               kv="$2"; shift 2 ;;
+      --set=*) kv="${1#--set=}"; shift ;;
+      *)       SPECSTRIDE_SET_PASSTHRU+=("$1"); shift; continue ;;
+    esac
+    [[ "$kv" == *=* && -n "${kv%%=*}" ]] || {
+      echo "specstride: --set needs KEY=VALUE (got '$kv')" >&2; return 1; }
+    key="${kv%%=*}"; val="${kv#*=}"
+    key="${key#SPECSTRIDE_}"; key="${key^^}"; key="${key//[.-]/_}"
+    if [[ " $knobs " != *" SPECSTRIDE_$key "* ]]; then
+      echo "specstride: --set $kv: '$key' is not a knob orchestrator.sh reads (known: ${knobs//SPECSTRIDE_/})" >&2
+      return 1
+    fi
+    export "SPECSTRIDE_$key=$val"
+  done
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
 #  JSON helpers (no jq)
 # ─────────────────────────────────────────────────────────────────────────────
 # Escape a string for embedding inside a JSON double-quoted value.

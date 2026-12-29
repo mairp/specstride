@@ -1355,6 +1355,9 @@ announced raw-text path.
 
 Key knobs (see `.env.example` for all of them): `SPECSTRIDE_MAX_REJECTS` (3),
 `SPECSTRIDE_MAX_ITER`, `SPECSTRIDE_PROPOSER_TIMEOUT` (1800s),
+On the launch paths (`run`, `start`, a bare flag, `resume`) the same knobs can be set with
+`--set KEY=VALUE` (repeatable; the variable name with or without `SPECSTRIDE_`, or lower-case/dotted:
+`--set PROPOSER_TIMEOUT=3600`, `--set critic.timeout=900`); an unknown key is refused by name.
 `SPECSTRIDE_CRITIC_TIMEOUT` (300s), `SPECSTRIDE_CRITIC_MALFORMED_LIMIT` (3),
 `SPECSTRIDE_PROPOSER_MAX_ERRORS` (2), `SPECSTRIDE_PROPOSER_MAX_CAPS` (3),
 `SPECSTRIDE_PROPOSER_TIMEOUT_PHASE_<N>` (per-phase pass ceiling; also
