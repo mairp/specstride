@@ -1662,11 +1662,12 @@ def _scope_unit_name(command_id):
 def _stop_scope(unit):
     """Stop a transient scope so no process it started outlives its command.
 
-    On a timeout `subprocess.run` kills `systemd-run` alone; the scope's other
-    processes keep the unit loaded. `systemctl stop` kills the whole cgroup
-    (KillMode=control-group) and, with --collect, unloads the unit. Best
-    effort: a scope that cannot be stopped is said on stderr and never fails
-    the gate — the command's TIMEOUT record stands either way.
+    On a timeout `subprocess.run` kills `systemd-run` alone, and a command that
+    returns normally may still leave a child behind (a test's dev server); in
+    both cases the scope's other processes keep the unit loaded. `systemctl
+    stop` kills the whole cgroup (KillMode=control-group) and, with --collect,
+    unloads the unit. Best effort: a scope that cannot be stopped, or that is
+    already gone, is never a failure of the gate — the command's record stands.
     """
     try:
         subprocess.run(["systemctl", "stop", unit], capture_output=True,
@@ -1724,6 +1725,13 @@ def _execute_command(command):
         stdout = (result.stdout or "")[:200000]
         stderr = (result.stderr or "")[:200000]
         signal = None
+        # The command returned; anything still alive in its scope is a child it
+        # left behind (a test's dev server), never something a later gate
+        # command needs — the long-job mechanism runs outside gate scopes. Stop
+        # the scope so the cgroup is gone before the next command starts; a
+        # scope already collected makes this a no-op.
+        if unit is not None:
+            _stop_scope(unit)
     except subprocess.TimeoutExpired as exc:
         # subprocess.run killed systemd-run alone; the scope's other processes
         # (a test's dev server, a build daemon) keep the unit loaded. Stop the

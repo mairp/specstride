@@ -52,7 +52,8 @@ class ExecuteCommandScopeTests(unittest.TestCase):
                                return_value=_completed()) as run:
             verification_plan._execute_command(dict(COMMAND))
             verification_plan._execute_command(dict(COMMAND))
-        argvs = [call.args[0] for call in run.call_args_list]
+        argvs = [call.args[0] for call in run.call_args_list
+                 if call.args[0][0] == "systemd-run"]
         self.assertEqual(len(argvs), 2)
         for argv in argvs:
             self.assertEqual(argv[0], "systemd-run")
@@ -80,6 +81,28 @@ class ExecuteCommandScopeTests(unittest.TestCase):
                  if call.args[0][:2] == ["systemctl", "stop"]]
         self.assertEqual(len(stops), 1, run.call_args_list)
         self.assertEqual(stops[0][2], started["unit"])
+
+    def test_a_completed_command_stops_its_scope_too(self):
+        # A command that exits 0 may still leave a child behind (a test's dev
+        # server); with --collect the scope then stays loaded until that child
+        # dies. The scope is stopped once the command has returned, so no gate
+        # command leaks processes into the next one.
+        started = {}
+
+        def fake_run(argv, **kwargs):
+            if argv[0] == "systemd-run":
+                started["unit"] = argv[argv.index("--unit") + 1]
+            return _completed()
+
+        with mock.patch.object(verification_plan, "_systemd_scope_works",
+                               return_value=True), \
+             mock.patch.object(verification_plan.subprocess, "run",
+                               side_effect=fake_run) as run:
+            record = verification_plan._execute_command(dict(COMMAND))
+        self.assertTrue(record["passed"])
+        stops = [call.args[0] for call in run.call_args_list
+                 if call.args[0][:2] == ["systemctl", "stop"]]
+        self.assertEqual(stops, [["systemctl", "stop", started["unit"]]])
 
     def test_an_unstoppable_scope_never_fails_the_gate_record(self):
         def fake_run(argv, **kwargs):
