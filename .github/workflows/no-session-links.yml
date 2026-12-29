@@ -32,7 +32,7 @@ jobs:
     name: session-link scan
     # issue_comment also fires for plain issues; only pull request conversations are scanned.
     if: github.event_name != 'issue_comment' || github.event.issue.pull_request
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
