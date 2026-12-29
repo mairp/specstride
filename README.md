@@ -1,5 +1,9 @@
 # Specstride
 
+> [!IMPORTANT]
+> **Archived 2026-12-29 — this Python orchestrator is retired and no longer used or maintained.**
+> Specstride lives on in three repos that run the same gated loop: **[specstride-core](https://github.com/mairp/specstride-core)** (the engine and the `specstride` CLI), **[specstride-plugin](https://github.com/mairp/specstride-plugin)** (the Claude Code host) and **[specstride-dsh](https://github.com/mairp/specstride-dsh)** (the dsh host). Start at [specstride.ai](https://specstride.ai). This repo is kept read-only for history — it built specstride-core.
+
 [![CI](https://img.shields.io/github/actions/workflow/status/mairp/specstride/ci.yml?branch=main&style=for-the-badge&label=CI&logo=githubactions&logoColor=white)](https://github.com/mairp/specstride/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache_2.0-blue?style=for-the-badge)](LICENSE)
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white)
