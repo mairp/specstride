@@ -1637,6 +1637,46 @@ def _output_text(value):
     return str(value)
 
 
+_SCOPE_SEQUENCE = [0]
+
+
+def _scope_unit_name(command_id):
+    """A transient scope name unique to ONE invocation of a gate command.
+
+    `systemd-run --scope --collect` names the unit from `--unit`, and a unit
+    is garbage-collected only once every process in its cgroup is gone. A name
+    derived from the command alone (`specstride-gate-<id>`) is therefore
+    reused whenever the same command runs again while the previous scope
+    still holds a process: a full-suite pytest that left two vite dev servers
+    behind kept its scope loaded for 17 minutes, and the next start of that
+    same cumulative command failed with "Failed to start transient scope
+    unit: Unit specstride-gate-….scope was already loaded or has a fragment
+    file." — rejecting a gate whose every other command was green
+    (agentflow 006, 2026-12-29). The orchestrator and each gate are separate
+    processes; the pid plus a per-process counter never repeats a name.
+    """
+    _SCOPE_SEQUENCE[0] += 1
+    return f"specstride-gate-{command_id[-12:]}-{os.getpid()}-{_SCOPE_SEQUENCE[0]}"
+
+
+def _stop_scope(unit):
+    """Stop a transient scope so no process it started outlives its command.
+
+    On a timeout `subprocess.run` kills `systemd-run` alone, and a command that
+    returns normally may still leave a child behind (a test's dev server); in
+    both cases the scope's other processes keep the unit loaded. `systemctl
+    stop` kills the whole cgroup (KillMode=control-group) and, with --collect,
+    unloads the unit. Best effort: a scope that cannot be stopped, or that is
+    already gone, is never a failure of the gate — the command's record stands.
+    """
+    try:
+        subprocess.run(["systemctl", "stop", unit], capture_output=True,
+                       text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"specstride: could not stop scope {unit} ({exc})",
+              file=sys.stderr, flush=True)
+
+
 def _execute_command(command):
     """Run one command to completion and return its evidence record.
 
@@ -1666,9 +1706,10 @@ def _execute_command(command):
     quota = os.environ.get("SPECSTRIDE_GATE_CPU_QUOTA", "400%")
     argv = [command["executable"]] + command["args"]
     wrapped = bool(quota) and quota != "0" and _systemd_scope_works()
+    unit = _scope_unit_name(command["id"]) if wrapped else None
     if wrapped:
         argv = ["systemd-run", "--scope", "--quiet", "--collect",
-                "--unit", f"specstride-gate-{command['id'][-12:]}",
+                "--unit", unit,
                 "-p", f"CPUQuota={quota}", "--"] + argv
     try:
         result = subprocess.run(
@@ -1684,6 +1725,23 @@ def _execute_command(command):
         stdout = (result.stdout or "")[:200000]
         stderr = (result.stderr or "")[:200000]
         signal = None
+        # The command returned; anything still alive in its scope is a child it
+        # left behind (a test's dev server), never something a later gate
+        # command needs — the long-job mechanism runs outside gate scopes. Stop
+        # the scope so the cgroup is gone before the next command starts; a
+        # scope already collected makes this a no-op.
+        if unit is not None:
+            _stop_scope(unit)
+    except subprocess.TimeoutExpired as exc:
+        # subprocess.run killed systemd-run alone; the scope's other processes
+        # (a test's dev server, a build daemon) keep the unit loaded. Stop the
+        # scope so the cgroup is killed and the unit collected.
+        if unit is not None:
+            _stop_scope(unit)
+        code = None
+        stdout = _output_text(exc.stdout)[:200000]
+        stderr = (_output_text(exc.stderr) + "\ncommand timed out")[:200000]
+        signal = "TIMEOUT"
     except FileNotFoundError as exc:
         if not wrapped:
             raise
@@ -1705,11 +1763,6 @@ def _execute_command(command):
         stdout = (result.stdout or "")[:200000]
         stderr = (result.stderr or "")[:200000]
         signal = None
-    except subprocess.TimeoutExpired as exc:
-        code = None
-        stdout = _output_text(exc.stdout)[:200000]
-        stderr = (_output_text(exc.stderr) + "\ncommand timed out")[:200000]
-        signal = "TIMEOUT"
     except OSError as exc:
         code = None
         stdout = ""
